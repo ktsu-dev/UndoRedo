@@ -2,6 +2,7 @@
 
 Changes since v3.4.0:
 
+- Regenerate package validation suppressions after Polyfill 12 [patch] (matt-edmondson)
 - Reload a description-less save point under RespectRequiredConstructorParameters [patch] (#189) (matt-edmondson)
 - Report a dropped command only once it has left the history [patch] (#190) (matt-edmondson)
 - Restore navigation context and metadata on commands that implement ICommand directly [minor] (#191) (matt-edmondson)
