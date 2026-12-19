@@ -147,4 +147,32 @@ public sealed class ReloadedHistoryTests
 		Assert.AreEqual("y", ((Dictionary<string, object>)data["nested"])["inner"]);
 		Assert.IsTrue(data["line"] is long line && line == 42);
 	}
+
+	[TestMethod]
+	public async Task CustomData_KeepsWholeFloatingPointValuesFloatingPoint()
+	{
+		UndoRedoService service = JsonService();
+		Dictionary<string, object> customData = new()
+		{
+			["zoom"] = 2.0,
+			["half"] = 1.5,
+			["negative"] = -3.0,
+			["large"] = 1e20,
+			["f"] = 3.0f,
+			["dec"] = 4m,
+			["int"] = 5,
+		};
+		service.Execute(new DelegateCommand("a", () => { }, () => { }, customData: customData));
+
+		UndoRedoService loaded = await ReloadAsync(service).ConfigureAwait(false);
+
+		IReadOnlyDictionary<string, object> data = loaded.Commands[0].Metadata.CustomData!;
+		Assert.IsTrue(data["zoom"] is double zoom && zoom == 2.0, $"A whole double loads back as a double, not {data["zoom"].GetType()}");
+		Assert.IsTrue(data["half"] is double half && half == 1.5);
+		Assert.IsTrue(data["negative"] is double negative && negative == -3.0, $"Got {data["negative"].GetType()}");
+		Assert.IsTrue(data["large"] is double large && large == 1e20, $"Got {data["large"].GetType()}");
+		Assert.IsTrue(data["f"] is double f && f == 3.0, $"A whole float loads back as a double, not {data["f"].GetType()}");
+		Assert.IsTrue(data["dec"] is double dec && dec == 4.0, $"A whole decimal loads back as a double, not {data["dec"].GetType()}");
+		Assert.IsTrue(data["int"] is long whole && whole == 5, $"An int still loads back as a long, not {data["int"].GetType()}");
+	}
 }

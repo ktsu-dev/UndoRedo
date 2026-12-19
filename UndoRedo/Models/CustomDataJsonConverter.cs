@@ -2,6 +2,7 @@
 
 namespace ktsu.UndoRedo;
 
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -9,9 +10,12 @@ using System.Text.Json.Serialization;
 /// Reads <see cref="ChangeMetadata.CustomData"/> back as plain values rather than <see cref="JsonElement"/>
 /// </summary>
 /// <remarks>
-/// A string comes back as a <see cref="string"/>, a whole number as a <see cref="long"/> (so an
-/// <see cref="int"/> is read back as a <see cref="long"/>), any other number as a <see cref="double"/>,
-/// true and false as a <see cref="bool"/>, an array as a <see cref="List{T}"/> of object, and an object as a
+/// A string comes back as a <see cref="string"/>, a number written without a fraction or exponent as a
+/// <see cref="long"/> (so an <see cref="int"/> is read back as a <see cref="long"/>), and any other number as
+/// a <see cref="double"/>. A <see cref="double"/>, <see cref="float"/> or <see cref="decimal"/> is always
+/// written with a fraction, so it comes back as a <see cref="double"/> whatever its value; state saved before
+/// that holds a whole-valued one as an integer, which still comes back as a <see cref="long"/>. True and false
+/// come back as a <see cref="bool"/>, an array as a <see cref="List{T}"/> of object, and an object as a
 /// <see cref="Dictionary{TKey, TValue}"/> of string to object. Anything else is written as JSON and comes
 /// back as one of those: a <see cref="DateTime"/>, for example, is read back as its string.
 /// </remarks>
@@ -45,10 +49,42 @@ internal sealed class CustomDataJsonConverter : JsonConverter<IReadOnlyDictionar
 		foreach (KeyValuePair<string, object> entry in value)
 		{
 			writer.WritePropertyName(options?.DictionaryKeyPolicy?.ConvertName(entry.Key) ?? entry.Key);
-			JsonSerializer.Serialize(writer, entry.Value, entry.Value?.GetType() ?? typeof(object), options);
+			if (!TryWriteFloatingPoint(writer, entry.Value, options))
+			{
+				JsonSerializer.Serialize(writer, entry.Value, entry.Value?.GetType() ?? typeof(object), options);
+			}
 		}
 
 		writer.WriteEndObject();
+	}
+
+	/// <summary>
+	/// Writes a finite double, float or decimal with a fraction or exponent, so it can't be read back as a
+	/// whole number: the serializer writes 2.0 as 2, which <see cref="ReadValue"/> would return as a long
+	/// </summary>
+	private static bool TryWriteFloatingPoint(Utf8JsonWriter writer, object? value, JsonSerializerOptions? options)
+	{
+		if (options is not null && (options.NumberHandling & JsonNumberHandling.WriteAsString) != 0)
+		{
+			return false;
+		}
+
+		string? number = value switch
+		{
+			double d when !double.IsNaN(d) && !double.IsInfinity(d) => d.ToString("R", CultureInfo.InvariantCulture),
+			float f when !float.IsNaN(f) && !float.IsInfinity(f) => f.ToString("R", CultureInfo.InvariantCulture),
+			decimal m => m.ToString(CultureInfo.InvariantCulture),
+			_ => null,
+		};
+
+		if (number is null)
+		{
+			return false;
+		}
+
+		bool hasFraction = number.IndexOfAny(['.', 'e', 'E']) >= 0;
+		writer.WriteRawValue(hasFraction ? number : number + ".0", skipInputValidation: true);
+		return true;
 	}
 
 	private static Dictionary<string, object> ReadObject(JsonElement element)
