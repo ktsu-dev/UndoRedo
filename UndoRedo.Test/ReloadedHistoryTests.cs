@@ -167,12 +167,14 @@ public sealed class ReloadedHistoryTests
 		UndoRedoService loaded = await ReloadAsync(service).ConfigureAwait(false);
 
 		IReadOnlyDictionary<string, object> data = loaded.Commands[0].Metadata.CustomData!;
-		Assert.IsTrue(data["zoom"] is double zoom && zoom == 2.0, $"A whole double loads back as a double, not {data["zoom"].GetType()}");
-		Assert.IsTrue(data["half"] is double half && half == 1.5);
-		Assert.IsTrue(data["negative"] is double negative && negative == -3.0, $"Got {data["negative"].GetType()}");
-		Assert.IsTrue(data["large"] is double large && large == 1e20, $"Got {data["large"].GetType()}");
-		Assert.IsTrue(data["f"] is double f && f == 3.0, $"A whole float loads back as a double, not {data["f"].GetType()}");
-		Assert.IsTrue(data["dec"] is double dec && dec == 4.0, $"A whole decimal loads back as a double, not {data["dec"].GetType()}");
-		Assert.IsTrue(data["int"] is long whole && whole == 5, $"An int still loads back as a long, not {data["int"].GetType()}");
+		// Boxed comparison checks the type as well as the value: a reloaded 2L is not equal to 2.0. A save and
+		// reload must return the value exactly, so no tolerance is used.
+		Assert.AreEqual<object>(2.0, data["zoom"], "A whole double loads back as a double");
+		Assert.AreEqual<object>(1.5, data["half"]);
+		Assert.AreEqual<object>(-3.0, data["negative"]);
+		Assert.AreEqual<object>(1e20, data["large"]);
+		Assert.AreEqual<object>(3.0, data["f"], "A whole float loads back as a double");
+		Assert.AreEqual<object>(4.0, data["dec"], "A whole decimal loads back as a double");
+		Assert.AreEqual<object>(5L, data["int"], "An int still loads back as a long");
 	}
 }
