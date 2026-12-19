@@ -269,8 +269,9 @@ public sealed class UndoRedoService(
 	/// Merges <paramref name="command"/> into <paramref name="lastCommand"/> and executes the result
 	/// </summary>
 	/// <returns>
-	/// False, having changed nothing, when <paramref name="lastCommand"/> can't be undone to merge into.
-	/// Merging is only an optimisation, so the caller then executes <paramref name="command"/> on its own.
+	/// False, having changed nothing, when <paramref name="lastCommand"/> can't be undone to merge into, or the
+	/// merge itself throws. Merging is only an optimisation, so the caller then executes
+	/// <paramref name="command"/> on its own.
 	/// </returns>
 	private bool TryExecuteMerged(ICommand lastCommand, ICommand command)
 	{
@@ -292,7 +293,7 @@ public sealed class UndoRedoService(
 			return false;
 		}
 
-		ICommand? mergedCommand = null;
+		ICommand mergedCommand;
 		try
 		{
 			// Execute has already asked whether these merge, with lastCommand applied. The built-in merger
@@ -301,6 +302,34 @@ public sealed class UndoRedoService(
 			mergedCommand = _commandMerger is CommandMerger
 				? lastCommand.MergeWith(command)
 				: _commandMerger.Merge(lastCommand, command);
+		}
+		catch (Exception)
+		{
+			// A merge that throws has changed nothing, so put lastCommand back and let the caller apply the new
+			// edit on its own, as when lastCommand can't be undone. Rethrowing would drop this edit, and every
+			// later one too, since lastCommand would stay current and the same merge would be tried again.
+			bool restored = false;
+			try
+			{
+				lastCommand.Execute();
+				restored = true;
+			}
+			catch (Exception)
+			{
+				// Handled below: lastCommand is not applied, so it leaves the history
+			}
+
+			if (!restored)
+			{
+				RemoveUnappliedCurrent(lastCommand);
+				throw; // Re-throw the merge's exception
+			}
+
+			return false;
+		}
+
+		try
+		{
 			mergedCommand.Execute();
 		}
 		catch (Exception)

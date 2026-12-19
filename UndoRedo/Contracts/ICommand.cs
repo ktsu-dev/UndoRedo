@@ -52,7 +52,8 @@ public interface ICommand
 	/// then executes the command returned. A merge may return this command changed in place. If that
 	/// command's Execute then throws, the original edit can't be applied again, so it leaves the history
 	/// with <c>CommandDiscardReason.MergeFailed</c>. A merge that throws must do so before changing
-	/// anything, so the original can be applied again.
+	/// anything, so the original can be applied again. The service then applies the other command on its
+	/// own, unmerged, instead of throwing.
 	/// </remarks>
 	/// <param name="other">The command to merge with</param>
 	/// <returns>A new command representing the merged operations</returns>
