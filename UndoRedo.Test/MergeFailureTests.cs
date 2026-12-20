@@ -2,6 +2,7 @@
 
 namespace ktsu.UndoRedo.Test;
 
+using ktsu.UndoRedo.Contracts;
 using ktsu.UndoRedo.Core.Services;
 using ktsu.UndoRedo.Models;
 using static ktsu.UndoRedo.Test.HistoryTestSupport;
@@ -90,6 +91,96 @@ public sealed class MergeFailureTests
 		public override bool CanMergeWith(ICommand other) => other is FailingMerge;
 
 		public override ICommand MergeWith(ICommand other) => new FailingMerge(target, -1) { ThrowOnExecute = true };
+	}
+
+	/// <summary>Whose MergeWith throws before changing anything</summary>
+	private sealed class ThrowingMerge(StrongBox<int> target, int value) : BaseCommand(ChangeType.Modify, ["v"])
+	{
+		private int _executions;
+
+		/// <summary>Whether Execute throws after its first call, so the command can't be applied again</summary>
+		public bool ExecuteOnce { get; init; }
+
+		public override string Description => $"set {value}";
+
+		public override void Execute()
+		{
+			if (ExecuteOnce && ++_executions > 1)
+			{
+				throw new InvalidOperationException("Can't apply again");
+			}
+
+			target.Value = value;
+		}
+
+		public override void Undo() => target.Value = 0;
+
+		public override bool CanMergeWith(ICommand other) => other is ThrowingMerge;
+
+		public override ICommand MergeWith(ICommand other) => throw new NotSupportedException("Can't merge after all");
+	}
+
+	/// <summary>A custom merger that asks CanMerge again, as the built-in one does, inside Merge</summary>
+	private sealed class RecheckingMerger : ICommandMerger
+	{
+		public bool CanMerge(ICommand first, ICommand second) => first.CanMergeWith(second);
+
+		public ICommand Merge(ICommand first, ICommand second) =>
+			!CanMerge(first, second) ? throw new InvalidOperationException("Commands cannot be merged") : first.MergeWith(second);
+	}
+
+	[TestMethod]
+	public void AMergeWithThatThrows_AppliesEveryEditOnItsOwn()
+	{
+		StrongBox<int> box = new(0);
+		UndoRedoService service = Service(AutoMerge);
+		service.Execute(new ThrowingMerge(box, 1));
+
+		for (int i = 2; i <= 4; i++)
+		{
+			service.Execute(new ThrowingMerge(box, i));
+		}
+
+		Assert.AreEqual(4, box.Value);
+		Assert.AreEqual(4, service.CommandCount);
+		Assert.IsTrue(service.Undo());
+		Assert.AreEqual(0, box.Value, "ThrowingMerge undoes to 0");
+	}
+
+	[TestMethod]
+	public void ACustomMergerThatThrows_AppliesEveryEditOnItsOwn()
+	{
+		StrongBox<int> box = new(0);
+		UndoRedoService service = new(new StackManager(), new SaveBoundaryManager(), new RecheckingMerger(), AutoMerge);
+		service.Execute(new SetValue(box, 0, 1));
+
+		// Merge asks again with the earlier edit undone, when the target no longer holds its value
+		for (int i = 2; i <= 4; i++)
+		{
+			service.Execute(new SetValue(box, i - 1, i));
+		}
+
+		Assert.AreEqual(4, box.Value);
+		Assert.AreEqual(4, service.CommandCount);
+		Assert.IsTrue(service.Undo());
+		Assert.AreEqual(3, box.Value);
+	}
+
+	[TestMethod]
+	public void AMergeWithThatThrows_DropsTheOriginalWhenItCantBeAppliedAgain()
+	{
+		StrongBox<int> box = new(0);
+		UndoRedoService service = Service(AutoMerge);
+		service.Execute(new ThrowingMerge(box, 1) { ExecuteOnce = true });
+		List<CommandsDiscardedEventArgs> discarded = [];
+		service.CommandsDiscarded += (_, e) => discarded.Add(e);
+
+		Assert.ThrowsExactly<NotSupportedException>(() => service.Execute(new ThrowingMerge(box, 2)));
+
+		Assert.AreEqual(0, box.Value);
+		Assert.AreEqual(0, service.CommandCount);
+		Assert.HasCount(1, discarded);
+		Assert.AreEqual(CommandDiscardReason.MergeFailed, discarded[0].Reason);
 	}
 
 	[TestMethod]

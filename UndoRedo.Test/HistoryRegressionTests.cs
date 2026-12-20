@@ -235,10 +235,13 @@ public sealed class HistoryRegressionTests
 		UndoRedoService service = Service(AutoMerge);
 		service.Execute(new AppendInPlace(buffer, "a"));
 
-		Assert.ThrowsExactly<InvalidOperationException>(() => service.Execute(new AppendInPlace(buffer, "b") { ThrowOnMerge = true }));
+		service.Execute(new AppendInPlace(buffer, "b") { ThrowOnMerge = true });
 
-		Assert.AreEqual("a", buffer.Value, "The undone command should be applied again when the merge fails");
-		Assert.AreEqual(1, service.CommandCount);
+		// The undone command is applied again, and the new edit on its own
+		Assert.AreEqual("ab", buffer.Value);
+		Assert.AreEqual(2, service.CommandCount);
+		service.Undo();
+		Assert.AreEqual("a", buffer.Value);
 		service.Undo();
 		Assert.AreEqual(string.Empty, buffer.Value);
 	}

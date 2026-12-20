@@ -21,7 +21,8 @@ public interface ICommandMerger
 	/// <remarks>
 	/// The service calls <see cref="CanMerge"/> with <paramref name="first"/> applied, then calls this
 	/// with <paramref name="first"/> undone, so an implementation that checks again can see a different
-	/// document.
+	/// document. If this throws, having changed nothing, the service applies <paramref name="first"/> again
+	/// and then <paramref name="second"/> on its own, unmerged, instead of throwing.
 	/// </remarks>
 	/// <param name="first">The first command</param>
 	/// <param name="second">The second command</param>
