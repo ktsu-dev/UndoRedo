@@ -1,4 +1,4 @@
-// Copyright (c) 2023-2026 ktsu-dev contributors
+﻿// Copyright (c) 2023-2026 ktsu-dev contributors
 
 namespace ktsu.UndoRedo.Core.Services;
 
@@ -588,6 +588,12 @@ public sealed class UndoRedoService(
 		HandlerErrors errors = new();
 		ICommand? lastCommand = null;
 		Exception? commandFailure = null;
+
+		// The per-step events are raised only once the walk has stopped, as Execute, UndoAsync and RedoAsync
+		// raise theirs only once the stack has changed. A handler that executes, undoes or redoes would
+		// otherwise change the stack under the walk, which would go on stepping through the path it worked
+		// out up front, leaving the history disagreeing with what has really been applied
+		List<Action> stepEvents = [];
 		try
 		{
 			foreach (ICommand command in path)
@@ -597,13 +603,15 @@ public sealed class UndoRedoService(
 				{
 					command.Execute();
 					_stackManager.MoveNext();
-					errors.Raise(CommandRedone, this, new CommandRedoneEventArgs(command, _stackManager.CurrentPosition));
+					CommandRedoneEventArgs args = new(command, _stackManager.CurrentPosition);
+					stepEvents.Add(() => errors.Raise(CommandRedone, this, args));
 				}
 				else
 				{
 					command.Undo();
 					_stackManager.MovePrevious();
-					errors.Raise(CommandUndone, this, new CommandUndoneEventArgs(command, _stackManager.CurrentPosition));
+					CommandUndoneEventArgs args = new(command, _stackManager.CurrentPosition);
+					stepEvents.Add(() => errors.Raise(CommandUndone, this, args));
 				}
 
 				lastCommand = command;
@@ -617,6 +625,11 @@ public sealed class UndoRedoService(
 			commandFailure = ex;
 		}
 #pragma warning restore CA1031 // Do not catch general exception types
+
+		foreach (Action raise in stepEvents)
+		{
+			raise();
+		}
 
 		// Once for the whole walk, including the commands moved past before one that failed
 		if (lastCommand != null)
