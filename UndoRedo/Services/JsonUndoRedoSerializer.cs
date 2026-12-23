@@ -13,7 +13,11 @@ using ktsu.UndoRedo.Models;
 /// <remarks>
 /// Initializes a new instance of the JsonUndoRedoSerializer
 /// </remarks>
-/// <param name="options">Custom JSON serializer options</param>
+/// <param name="options">
+/// Custom JSON serializer options. <see cref="JsonSerializerOptions.IgnoreReadOnlyProperties"/> and
+/// <see cref="JsonSerializerOptions.ReferenceHandler"/> are ignored, because the saved history could not be
+/// read back under them; the serializer works on a copy, so the options passed in are not changed.
+/// </param>
 public class JsonUndoRedoSerializer(JsonSerializerOptions? options = null) : IUndoRedoStateSerializer
 {
 	private static readonly JsonSerializerOptions DefaultOptions = new()
@@ -24,7 +28,23 @@ public class JsonUndoRedoSerializer(JsonSerializerOptions? options = null) : IUn
 		Converters = { new JsonStringEnumConverter() }
 	};
 
-	private readonly JsonSerializerOptions _options = options ?? DefaultOptions;
+	private readonly JsonSerializerOptions _options = options is null ? DefaultOptions : ForceFormatSettings(options);
+
+	/// <summary>
+	/// Copies the caller's options and overrides the settings the format cannot be read back under (#183):
+	/// <see cref="JsonSerializerOptions.IgnoreReadOnlyProperties"/> would drop every getter-only property of
+	/// <see cref="SaveBoundary"/> and <see cref="ChangeMetadata"/>, so a save point reloads at position 0,
+	/// and <see cref="ReferenceHandler.Preserve"/> writes <c>$ref</c> metadata that System.Text.Json cannot
+	/// read into their constructor parameters, so the saved history never loads. The caller's own options
+	/// are left as they were, so they stay usable for everything else.
+	/// </summary>
+	/// <param name="options">The caller's options.</param>
+	/// <returns>A copy of the options that the format round-trips under.</returns>
+	private static JsonSerializerOptions ForceFormatSettings(JsonSerializerOptions options) => new(options)
+	{
+		IgnoreReadOnlyProperties = false,
+		ReferenceHandler = null,
+	};
 
 	/// <inheritdoc />
 	public string FormatVersion => "json-v1.0";

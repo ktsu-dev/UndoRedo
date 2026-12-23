@@ -1004,6 +1004,77 @@ public class SerializationTests
 		Assert.IsTrue(reloaded.HasUnsavedChanges, "Options that skip defaults must not make the dirty state at -1 look saved");
 	}
 
+	// App-wide options that JsonUndoRedoSerializer's format cannot honour as given (#183)
+	private static JsonSerializerOptions IgnoreReadOnlyPropertiesOptions() => new()
+	{
+		PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+		IgnoreReadOnlyProperties = true,
+	};
+
+	private static JsonSerializerOptions PreserveReferencesOptions() => new()
+	{
+		PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+		ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.Preserve,
+	};
+
+	private static async Task<(bool Success, UndoRedoService Reloaded)> SaveThreeAndReloadAsync(JsonSerializerOptions options)
+	{
+		UndoRedoService stack = CreateService();
+		stack.SetSerializer(new JsonUndoRedoSerializer(options));
+		for (int i = 0; i < 3; i++)
+		{
+			stack.Execute(new DelegateCommand($"c{i}", () => { }, () => { }));
+		}
+
+		stack.MarkAsSaved("saved at 2");
+		byte[] data = await stack.SaveStateAsync().ConfigureAwait(false);
+
+		UndoRedoService reloaded = CreateService();
+		reloaded.SetSerializer(new JsonUndoRedoSerializer(options));
+		bool success = await reloaded.LoadStateAsync(data).ConfigureAwait(false);
+		return (success, reloaded);
+	}
+
+	[TestMethod]
+	public async Task UndoRedoService_SaveLoadStateWithIgnoreReadOnlyProperties_KeepsTheSavePoint()
+	{
+		(bool success, UndoRedoService reloaded) = await SaveThreeAndReloadAsync(IgnoreReadOnlyPropertiesOptions()).ConfigureAwait(false);
+
+		Assert.IsTrue(success);
+		Assert.AreEqual(2, reloaded.CurrentPosition);
+		Assert.HasCount(1, reloaded.SaveBoundaries);
+		Assert.AreEqual(2, reloaded.SaveBoundaries[0].Position, "IgnoreReadOnlyProperties must not move the save point to command 0");
+		Assert.AreEqual("saved at 2", reloaded.SaveBoundaries[0].Description);
+		Assert.IsFalse(reloaded.HasUnsavedChanges);
+	}
+
+	[TestMethod]
+	public async Task UndoRedoService_SaveLoadStateWithPreservedReferences_ReloadsWhatItSaved()
+	{
+		(bool success, UndoRedoService reloaded) = await SaveThreeAndReloadAsync(PreserveReferencesOptions()).ConfigureAwait(false);
+
+		Assert.IsTrue(success, "ReferenceHandler.Preserve must not write a history that cannot be loaded back");
+		Assert.AreEqual(3, reloaded.CommandCount);
+		Assert.AreEqual(2, reloaded.CurrentPosition);
+		Assert.HasCount(1, reloaded.SaveBoundaries);
+		Assert.AreEqual(2, reloaded.SaveBoundaries[0].Position);
+		Assert.AreEqual("saved at 2", reloaded.SaveBoundaries[0].Description);
+		Assert.IsFalse(reloaded.HasUnsavedChanges);
+	}
+
+	[TestMethod]
+	public void JsonUndoRedoSerializer_LeavesTheCallersOptionsUnchanged()
+	{
+		JsonSerializerOptions options = IgnoreReadOnlyPropertiesOptions();
+		options.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.Preserve;
+
+		_ = new JsonUndoRedoSerializer(options);
+
+		Assert.IsTrue(options.IgnoreReadOnlyProperties);
+		Assert.AreSame(System.Text.Json.Serialization.ReferenceHandler.Preserve, options.ReferenceHandler);
+		Assert.IsFalse(options.IsReadOnly, "The caller's options must stay usable for their own serialization");
+	}
+
 	private static readonly DateTimeOffset SavedAt = new(2020, 1, 2, 3, 4, 5, TimeSpan.FromHours(10));
 
 	[TestMethod]

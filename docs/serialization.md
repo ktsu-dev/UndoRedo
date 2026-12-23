@@ -80,6 +80,10 @@ undoRedoStack.Execute(new DelegateCommand("Operation 1", () => DoSomething(), ()
 undoRedoStack.Execute(new DelegateCommand("Operation 2", () => DoMore(), () => UndoMore()));
 ```
 
+`JsonUndoRedoSerializer` also takes your own `JsonSerializerOptions`, such as an app-wide instance. It works on a
+copy, and in that copy it turns off `IgnoreReadOnlyProperties` and `ReferenceHandler`, because a history saved
+under either could not be read back. Your instance is left unchanged.
+
 ### Saving State
 
 ```csharp
