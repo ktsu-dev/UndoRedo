@@ -1,7 +1,6 @@
-## v3.5.2 (patch)
+## v3.5.3-pre.1 (prerelease)
 
-Changes since v3.5.1:
+Changes since v3.5.2:
 
-- Raise a boundary walk's step events once the walk has stopped [patch] (Claude)
-- Round-trip save points under IgnoreReadOnlyProperties and ReferenceHandler.Preserve [patch] (Claude)
+- Bump the ktsu group with 9 updates (dependabot[bot])
 
