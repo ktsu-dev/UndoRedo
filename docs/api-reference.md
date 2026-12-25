@@ -24,6 +24,7 @@ public interface IUndoRedoService
     int CommandCount { get; }
     bool HasUnsavedChanges { get; }
     IReadOnlyList<SaveBoundary> SaveBoundaries { get; }
+    SaveBoundary? LatestSaveBoundary { get; }
     IReadOnlyList<ICommand> Commands { get; }
     
     // Events
@@ -126,6 +127,19 @@ IReadOnlyList<SaveBoundary> SaveBoundaries { get; }
 Gets all save boundaries in the stack.
 
 **Returns:** Read-only list of save boundaries.
+
+Older boundaries stay in this list after a later save, but only the latest save matches what is on
+disk. Use `LatestSaveBoundary`, not `SaveBoundaries.LastOrDefault()`, to find the save to revert to.
+
+##### LatestSaveBoundary
+```csharp
+SaveBoundary? LatestSaveBoundary { get; }
+```
+Gets the boundary the most recent save made: the only one whose position matches what is on disk.
+
+**Returns:** The latest save, or `null` when nothing has been saved or when a branch or trimming
+removed that boundary. In that case no state on the stack matches disk, so there is nothing to revert
+to, even if older boundaries remain in `SaveBoundaries`.
 
 ##### Commands
 ```csharp
@@ -312,7 +326,8 @@ Undoes commands until reaching the specified save boundary. A boundary obtained 
 
 **Example:**
 ```csharp
-var lastSave = undoRedoStack.SaveBoundaries.LastOrDefault();
+// The save that matches disk; null when there is nothing on the stack to revert to
+var lastSave = undoRedoStack.LatestSaveBoundary;
 if (lastSave != null)
 {
     await undoRedoStack.UndoToSaveBoundaryAsync(lastSave);

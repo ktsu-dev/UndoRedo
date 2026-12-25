@@ -65,6 +65,9 @@ public sealed class UndoRedoService(
 	public IReadOnlyList<SaveBoundary> SaveBoundaries => _saveBoundaryManager.SaveBoundaries;
 
 	/// <inheritdoc />
+	public SaveBoundary? LatestSaveBoundary => _saveBoundaryManager.LatestSaveBoundary;
+
+	/// <inheritdoc />
 	public IReadOnlyList<ICommand> Commands => _stackManager.Commands;
 
 	/// <inheritdoc />

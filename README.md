@@ -77,7 +77,10 @@ if (undoRedoStack.HasUnsavedChanges)
 {
     // Prompt user to save or revert to the last save point. UndoToSaveBoundaryAsync redoes forward
     // instead when the user has undone back past the save point.
-    var lastSave = undoRedoStack.SaveBoundaries.LastOrDefault();
+    // LatestSaveBoundary is the save that matches disk. It is null when nothing was saved, or when a
+    // branch or trimming removed that save: then no state on the stack is on disk to revert to, even if
+    // older boundaries remain in SaveBoundaries.
+    var lastSave = undoRedoStack.LatestSaveBoundary;
     if (lastSave != null)
     {
         await undoRedoStack.UndoToSaveBoundaryAsync(lastSave);

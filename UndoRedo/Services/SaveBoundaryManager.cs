@@ -11,14 +11,15 @@ public sealed class SaveBoundaryManager : ISaveBoundaryManager
 {
 	private readonly List<SaveBoundary> _saveBoundaries = [];
 
+	/// <inheritdoc />
+	public IReadOnlyList<SaveBoundary> SaveBoundaries => _saveBoundaries.AsReadOnly();
+
 	// The boundary the most recent save made: the only one whose position matches what is on disk.
 	// Older boundaries stay in the list for UndoToSaveBoundaryAsync and the visualization, but a later
 	// save replaced their content, so they no longer count as clean. Null when nothing has been saved,
 	// or when that boundary was removed, in which case no position matches disk.
-	private SaveBoundary? _latestSaveBoundary;
-
 	/// <inheritdoc />
-	public IReadOnlyList<SaveBoundary> SaveBoundaries => _saveBoundaries.AsReadOnly();
+	public SaveBoundary? LatestSaveBoundary { get; private set; }
 
 	// Whether position -1 still holds the untouched initial state, which is clean without a boundary.
 	// It stops being true once anything is saved, since the saved state replaces it, and once trimming
@@ -38,7 +39,7 @@ public sealed class SaveBoundaryManager : ISaveBoundaryManager
 		}
 
 		// No unsaved changes only at the latest save; an older boundary's content is no longer on disk
-		return _latestSaveBoundary is null || _latestSaveBoundary.Position != currentPosition;
+		return LatestSaveBoundary is null || LatestSaveBoundary.Position != currentPosition;
 	}
 
 	/// <inheritdoc />
@@ -60,7 +61,7 @@ public sealed class SaveBoundaryManager : ISaveBoundaryManager
 		}
 
 		_saveBoundaries.Add(saveBoundary);
-		_latestSaveBoundary = saveBoundary;
+		LatestSaveBoundary = saveBoundary;
 		InitialStateIsClean = false;
 		return saveBoundary;
 	}
@@ -77,7 +78,7 @@ public sealed class SaveBoundaryManager : ISaveBoundaryManager
 		// from the restored state or from SaveBoundaryCreated, still resolves after the restore
 		SaveBoundary restored = new(saveBoundary, saveBoundary.Position);
 		_saveBoundaries.Add(restored);
-		_latestSaveBoundary = restored;
+		LatestSaveBoundary = restored;
 		InitialStateIsClean = false;
 	}
 
@@ -85,14 +86,14 @@ public sealed class SaveBoundaryManager : ISaveBoundaryManager
 	/// The index in <see cref="SaveBoundaries"/> of the boundary the most recent save made, or -1 when
 	/// that boundary is gone and no position matches what is on disk
 	/// </summary>
-	internal int LatestSaveBoundaryIndex => _latestSaveBoundary is null ? -1 : _saveBoundaries.IndexOf(_latestSaveBoundary);
+	internal int LatestSaveBoundaryIndex => LatestSaveBoundary is null ? -1 : _saveBoundaries.IndexOf(LatestSaveBoundary);
 
 	/// <summary>
 	/// Sets which restored boundary the most recent save made, by its index in <see cref="SaveBoundaries"/>,
 	/// or none for -1
 	/// </summary>
 	internal void RestoreLatestSaveBoundary(int index) =>
-		_latestSaveBoundary = index >= 0 && index < _saveBoundaries.Count ? _saveBoundaries[index] : null;
+		LatestSaveBoundary = index >= 0 && index < _saveBoundaries.Count ? _saveBoundaries[index] : null;
 
 	/// <inheritdoc />
 	public int CleanupInvalidBoundaries(int maxValidPosition)
@@ -141,16 +142,16 @@ public sealed class SaveBoundaryManager : ISaveBoundaryManager
 				// boundary a caller already holds can be resolved to it
 				SaveBoundary adjusted = new(boundary, newPosition);
 				_saveBoundaries[i] = adjusted;
-				if (ReferenceEquals(boundary, _latestSaveBoundary))
+				if (ReferenceEquals(boundary, LatestSaveBoundary))
 				{
-					_latestSaveBoundary = adjusted;
+					LatestSaveBoundary = adjusted;
 				}
 			}
 		}
 	}
 
 	/// <inheritdoc />
-	public SaveBoundary? GetLastSaveBoundary() => _saveBoundaries.LastOrDefault();
+	public SaveBoundary? GetLastSaveBoundary() => LatestSaveBoundary;
 
 	/// <inheritdoc />
 	public IEnumerable<ICommand> GetCommandsToUndo(SaveBoundary saveBoundary, int currentPosition, IReadOnlyList<ICommand> commands)
@@ -168,16 +169,16 @@ public sealed class SaveBoundaryManager : ISaveBoundaryManager
 	public void Clear()
 	{
 		_saveBoundaries.Clear();
-		_latestSaveBoundary = null;
+		LatestSaveBoundary = null;
 		InitialStateIsClean = true;
 	}
 
 	// Once the latest save's boundary is gone no position matches disk, so do not fall back to an older one
 	private void ForgetIfLatest(SaveBoundary boundary)
 	{
-		if (ReferenceEquals(boundary, _latestSaveBoundary))
+		if (ReferenceEquals(boundary, LatestSaveBoundary))
 		{
-			_latestSaveBoundary = null;
+			LatestSaveBoundary = null;
 		}
 	}
 }
