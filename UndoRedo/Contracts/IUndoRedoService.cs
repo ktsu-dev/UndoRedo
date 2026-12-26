@@ -46,6 +46,17 @@ public interface IUndoRedoService
 	public IReadOnlyList<SaveBoundary> SaveBoundaries { get; }
 
 	/// <summary>
+	/// Gets the boundary the most recent save made: the only one whose position matches what is on disk,
+	/// and so the target of "revert to the last save point"
+	/// </summary>
+	/// <remarks>
+	/// <see langword="null"/> when nothing has been saved, and when a branch or trimming removed that
+	/// boundary. Older boundaries can still be in <see cref="SaveBoundaries"/> then, but reverting to one
+	/// of them would land on a state that is no longer on disk, so there is nothing to revert to.
+	/// </remarks>
+	public SaveBoundary? LatestSaveBoundary { get; }
+
+	/// <summary>
 	/// Gets all commands in the stack
 	/// </summary>
 	public IReadOnlyList<ICommand> Commands { get; }

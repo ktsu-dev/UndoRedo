@@ -27,6 +27,7 @@ public interface IUndoRedoService
     int CommandCount { get; }
     bool HasUnsavedChanges { get; }
     IReadOnlyList<SaveBoundary> SaveBoundaries { get; }
+    SaveBoundary? LatestSaveBoundary { get; }
     IReadOnlyList<ICommand> Commands { get; }
 
     // Events
@@ -120,6 +121,7 @@ public interface ISaveBoundaryManager
 {
     // State
     IReadOnlyList<SaveBoundary> SaveBoundaries { get; }
+    SaveBoundary? LatestSaveBoundary { get; }    // The save that matches disk, or null
 
     // Core Operations
     bool HasUnsavedChanges(int currentPosition);
@@ -128,7 +130,7 @@ public interface ISaveBoundaryManager
     void AdjustPositions(int adjustment);
 
     // Query Operations
-    SaveBoundary? GetLastSaveBoundary();
+    SaveBoundary? GetLastSaveBoundary();         // Same as LatestSaveBoundary
     IEnumerable<ICommand> GetCommandsToUndo(SaveBoundary saveBoundary, int currentPosition, IReadOnlyList<ICommand> commands);
     void Clear();
 }

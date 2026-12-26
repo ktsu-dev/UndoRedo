@@ -170,8 +170,9 @@ bool hasUnsavedChanges = undoRedoService.HasUnsavedChanges;
 // Get all save boundaries
 var saveBoundaries = undoRedoService.SaveBoundaries;
 
-// Undo to a specific save boundary
-var lastSave = saveBoundaries.LastOrDefault();
+// Revert to the last save: LatestSaveBoundary is the save that matches disk, and is null when a branch
+// or trimming removed it, even if older boundaries remain in SaveBoundaries
+var lastSave = undoRedoService.LatestSaveBoundary;
 if (lastSave != null)
 {
     await undoRedoService.UndoToSaveBoundaryAsync(lastSave);

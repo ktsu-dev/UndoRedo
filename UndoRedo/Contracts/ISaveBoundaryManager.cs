@@ -13,6 +13,16 @@ public interface ISaveBoundaryManager
 	public IReadOnlyList<SaveBoundary> SaveBoundaries { get; }
 
 	/// <summary>
+	/// Gets the boundary the most recent save made: the only one whose position matches what is on disk
+	/// </summary>
+	/// <remarks>
+	/// <see langword="null"/> when nothing has been saved, and when a branch or trimming removed that
+	/// boundary. Older boundaries can still be in <see cref="SaveBoundaries"/> then, but a later save
+	/// replaced their content on disk, so none of them is the save to revert to.
+	/// </remarks>
+	public SaveBoundary? LatestSaveBoundary { get; }
+
+	/// <summary>
 	/// Gets whether position -1 still holds the clean initial state, which needs no save boundary to
 	/// count as saved
 	/// </summary>
@@ -63,9 +73,12 @@ public interface ISaveBoundaryManager
 	public void AdjustPositions(int adjustment);
 
 	/// <summary>
-	/// Gets the most recent save boundary
+	/// Gets the boundary the most recent save made, the same as <see cref="LatestSaveBoundary"/>
 	/// </summary>
-	/// <returns>The most recent save boundary, or null if none</returns>
+	/// <returns>
+	/// The boundary that matches what is on disk, or null if nothing has been saved or that boundary was
+	/// removed, even when older boundaries remain
+	/// </returns>
 	public SaveBoundary? GetLastSaveBoundary();
 
 	/// <summary>
