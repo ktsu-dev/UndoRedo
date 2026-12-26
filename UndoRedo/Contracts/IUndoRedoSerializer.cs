@@ -22,6 +22,12 @@ public interface IUndoRedoSerializer
 	/// </param>
 	/// <param name="cancellationToken">Cancellation token</param>
 	/// <returns>Serialized stack state</returns>
+	/// <remarks>
+	/// This overload has no parameter for <see cref="UndoRedoStackState.LatestSaveBoundaryIndex"/>, so it
+	/// loses which save boundary matches disk: after a branch removed the latest save, a reloaded stack
+	/// counts an older boundary as clean again. Implement <see cref="IUndoRedoStateSerializer"/> as well,
+	/// which <c>SaveStateAsync</c> calls instead, and round-trip that index.
+	/// </remarks>
 	public Task<byte[]> SerializeAsync(
 		IReadOnlyList<ICommand> commands,
 		int currentPosition,

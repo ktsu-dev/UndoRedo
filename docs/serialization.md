@@ -41,6 +41,25 @@ public interface IUndoRedoSerializer
 }
 ```
 
+### IUndoRedoStateSerializer Interface
+
+`IUndoRedoSerializer.SerializeAsync` has no parameter for which save boundary the most recent save
+made. A serializer should also implement `IUndoRedoStateSerializer`, which receives the whole
+`UndoRedoStackState`:
+
+```csharp
+public interface IUndoRedoStateSerializer : IUndoRedoSerializer
+{
+    Task<byte[]> SerializeAsync(
+        UndoRedoStackState state,
+        CancellationToken cancellationToken = default);
+}
+```
+
+`SaveStateAsync` calls this overload whenever the configured serializer implements it, and falls back
+to the legacy `IUndoRedoSerializer` overload otherwise. The built-in `JsonUndoRedoSerializer`
+implements it.
+
 ### UndoRedoStackState
 
 The `UndoRedoStackState` record represents the complete state of an undo/redo stack:
@@ -57,11 +76,22 @@ public record UndoRedoStackState(
     // trimming the oldest commands made -1 the state after them. Defaults to true, so data saved
     // before this was recorded still loads.
     public bool InitialStateIsClean { get; init; } = true;
+
+    // The index in SaveBoundaries of the boundary the most recent save made, which is the only one
+    // matching what is on disk, or -1 once branching or trimming removed it. Null for state that
+    // didn't record it, which restores the last boundary in the list as the latest.
+    public int? LatestSaveBoundaryIndex { get; init; }
 }
 ```
 
 A serializer must round-trip `initialStateIsClean` into `UndoRedoStackState.InitialStateIsClean`.
 Otherwise a reloaded stack whose oldest commands were trimmed reports no unsaved changes at -1.
+
+A serializer must also implement `IUndoRedoStateSerializer` and round-trip
+`UndoRedoStackState.LatestSaveBoundaryIndex`. After a save, more edits and a save, an undo and a
+new edit branch away the latest save, but the older boundary stays in the list. A serializer that
+loses the index reloads that older boundary as the latest, so undoing back to it reports no unsaved
+changes, and the "save changes?" prompt is skipped although disk holds the later save.
 
 ## Basic Usage
 
@@ -115,17 +145,15 @@ if (success)
 Create a custom serializer for specific formats:
 
 ```csharp
-public class BinaryUndoRedoSerializer : IUndoRedoSerializer
+public class BinaryUndoRedoSerializer : IUndoRedoStateSerializer
 {
     public string FormatVersion => "binary-v1.0";
     
     public bool SupportsVersion(string version) => version.StartsWith("binary-v1.");
     
+    // SaveStateAsync calls this overload, because the class implements IUndoRedoStateSerializer
     public async Task<byte[]> SerializeAsync(
-        IReadOnlyList<ICommand> commands,
-        int currentPosition,
-        IReadOnlyList<SaveBoundary> saveBoundaries,
-        bool initialStateIsClean,
+        UndoRedoStackState state,
         CancellationToken cancellationToken = default)
     {
         using var stream = new MemoryStream();
@@ -136,29 +164,48 @@ public class BinaryUndoRedoSerializer : IUndoRedoSerializer
         writer.Write(DateTime.UtcNow.ToBinary());
         
         // Write commands
-        writer.Write(commands.Count);
-        writer.Write(currentPosition);
+        writer.Write(state.Commands.Count);
+        writer.Write(state.CurrentPosition);
 
         // Must round-trip: after the oldest commands are trimmed, position -1 is no longer the clean
         // initial state, and dropping this would reload unsaved changes as saved
-        writer.Write(initialStateIsClean);
+        writer.Write(state.InitialStateIsClean);
         
-        foreach (var command in commands)
+        foreach (var command in state.Commands)
         {
             await SerializeCommand(writer, command);
         }
         
         // Write save boundaries
-        writer.Write(saveBoundaries.Count);
-        foreach (var boundary in saveBoundaries)
+        writer.Write(state.SaveBoundaries.Count);
+        foreach (var boundary in state.SaveBoundaries)
         {
             writer.Write(boundary.Position);
             writer.Write(boundary.Timestamp.UtcTicks);
             writer.Write(boundary.Description ?? string.Empty);
         }
+
+        // Must round-trip: once branching removes the latest save, an older boundary left in the list
+        // no longer matches disk, and dropping this would reload it as clean
+        writer.Write(state.LatestSaveBoundaryIndex.HasValue);
+        writer.Write(state.LatestSaveBoundaryIndex ?? -1);
         
         return stream.ToArray();
     }
+
+    // The legacy overload has no parameter for the latest save, so it is written as unknown
+    public Task<byte[]> SerializeAsync(
+        IReadOnlyList<ICommand> commands,
+        int currentPosition,
+        IReadOnlyList<SaveBoundary> saveBoundaries,
+        bool initialStateIsClean,
+        CancellationToken cancellationToken = default) =>
+        SerializeAsync(
+            new UndoRedoStackState(commands, currentPosition, saveBoundaries, FormatVersion, DateTime.UtcNow)
+            {
+                InitialStateIsClean = initialStateIsClean,
+            },
+            cancellationToken);
     
     public async Task<UndoRedoStackState> DeserializeAsync(
         byte[] data,
@@ -197,10 +244,14 @@ public class BinaryUndoRedoSerializer : IUndoRedoSerializer
             string description = reader.ReadString();
             boundaries.Add(new SaveBoundary(position, description, boundaryTime));
         }
+
+        bool hasLatestSaveBoundary = reader.ReadBoolean();
+        int latestSaveBoundaryIndex = reader.ReadInt32();
         
         return new UndoRedoStackState(commands, currentPosition, boundaries, version, timestamp)
         {
             InitialStateIsClean = initialStateIsClean,
+            LatestSaveBoundaryIndex = hasLatestSaveBoundary ? latestSaveBoundaryIndex : null,
         };
     }
     
@@ -427,7 +478,7 @@ public class ComplexCommand : BaseCommand
 Always version your serialization format:
 
 ```csharp
-public class MyCustomSerializer : IUndoRedoSerializer
+public class MyCustomSerializer : IUndoRedoStateSerializer
 {
     public string FormatVersion => "myapp-v1.2";
     
@@ -482,20 +533,29 @@ public async Task<bool> TryLoadStateAsync(string filePath)
 For large stacks, consider implementing compression:
 
 ```csharp
-public class CompressedJsonSerializer : IUndoRedoSerializer
+public class CompressedJsonSerializer : IUndoRedoStateSerializer
 {
     private readonly JsonUndoRedoSerializer _jsonSerializer = new();
     
     public string FormatVersion => "compressed-json-v1.0";
     
-    public async Task<byte[]> SerializeAsync(
+    // Pass the whole state through, so the latest save point survives as it does with plain JSON
+    public Task<byte[]> SerializeAsync(
+        UndoRedoStackState state,
+        CancellationToken cancellationToken = default) =>
+        CompressAsync(_jsonSerializer.SerializeAsync(state, cancellationToken), cancellationToken);
+
+    public Task<byte[]> SerializeAsync(
         IReadOnlyList<ICommand> commands,
         int currentPosition,
         IReadOnlyList<SaveBoundary> saveBoundaries,
         bool initialStateIsClean,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        CompressAsync(_jsonSerializer.SerializeAsync(commands, currentPosition, saveBoundaries, initialStateIsClean, cancellationToken), cancellationToken);
+
+    private static async Task<byte[]> CompressAsync(Task<byte[]> serialize, CancellationToken cancellationToken)
     {
-        var jsonData = await _jsonSerializer.SerializeAsync(commands, currentPosition, saveBoundaries, initialStateIsClean, cancellationToken);
+        var jsonData = await serialize;
         
         using var output = new MemoryStream();
         using var gzip = new GZipStream(output, CompressionLevel.Optimal);

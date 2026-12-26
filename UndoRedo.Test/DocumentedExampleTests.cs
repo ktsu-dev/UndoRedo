@@ -76,18 +76,14 @@ public sealed class DocumentedExampleTests
 	/// <summary>
 	/// docs/serialization.md, "Custom Serializers", with the command stubs filled in
 	/// </summary>
-	private sealed class BinaryUndoRedoSerializer : IUndoRedoSerializer
+	private sealed class BinaryUndoRedoSerializer : IUndoRedoStateSerializer
 	{
 		public string FormatVersion => "binary-v1.0";
 
 		public bool SupportsVersion(string version) => version.StartsWith("binary-v1.", StringComparison.Ordinal);
 
-		public Task<byte[]> SerializeAsync(
-			IReadOnlyList<ICommand> commands,
-			int currentPosition,
-			IReadOnlyList<SaveBoundary> saveBoundaries,
-			bool initialStateIsClean,
-			CancellationToken cancellationToken = default)
+		// SaveStateAsync calls this overload, because the class implements IUndoRedoStateSerializer
+		public Task<byte[]> SerializeAsync(UndoRedoStackState state, CancellationToken cancellationToken = default)
 		{
 			using MemoryStream stream = new();
 			using BinaryWriter writer = new(stream);
@@ -95,26 +91,43 @@ public sealed class DocumentedExampleTests
 			writer.Write(FormatVersion);
 			writer.Write(DateTime.UtcNow.ToBinary());
 
-			writer.Write(commands.Count);
-			writer.Write(currentPosition);
-			writer.Write(initialStateIsClean);
+			writer.Write(state.Commands.Count);
+			writer.Write(state.CurrentPosition);
+			writer.Write(state.InitialStateIsClean);
 
-			foreach (ICommand command in commands)
+			foreach (ICommand command in state.Commands)
 			{
 				writer.Write(command.Description);
 			}
 
-			writer.Write(saveBoundaries.Count);
-			foreach (SaveBoundary boundary in saveBoundaries)
+			writer.Write(state.SaveBoundaries.Count);
+			foreach (SaveBoundary boundary in state.SaveBoundaries)
 			{
 				writer.Write(boundary.Position);
 				writer.Write(boundary.Timestamp.UtcTicks);
 				writer.Write(boundary.Description ?? string.Empty);
 			}
 
+			writer.Write(state.LatestSaveBoundaryIndex.HasValue);
+			writer.Write(state.LatestSaveBoundaryIndex ?? -1);
+
 			writer.Flush();
 			return Task.FromResult(stream.ToArray());
 		}
+
+		// The legacy overload has no parameter for the latest save, so it is written as unknown
+		public Task<byte[]> SerializeAsync(
+			IReadOnlyList<ICommand> commands,
+			int currentPosition,
+			IReadOnlyList<SaveBoundary> saveBoundaries,
+			bool initialStateIsClean,
+			CancellationToken cancellationToken = default) =>
+			SerializeAsync(
+				new UndoRedoStackState(commands, currentPosition, saveBoundaries, FormatVersion, DateTime.UtcNow)
+				{
+					InitialStateIsClean = initialStateIsClean,
+				},
+				cancellationToken);
 
 		public Task<UndoRedoStackState> DeserializeAsync(byte[] data, CancellationToken cancellationToken = default)
 		{
@@ -149,9 +162,13 @@ public sealed class DocumentedExampleTests
 				boundaries.Add(new SaveBoundary(position, description, boundaryTime));
 			}
 
+			bool hasLatestSaveBoundary = reader.ReadBoolean();
+			int latestSaveBoundaryIndex = reader.ReadInt32();
+
 			return Task.FromResult(new UndoRedoStackState(commands, currentPosition, boundaries, version, timestamp)
 			{
 				InitialStateIsClean = initialStateIsClean,
+				LatestSaveBoundaryIndex = hasLatestSaveBoundary ? latestSaveBoundaryIndex : null,
 			});
 		}
 	}
@@ -173,5 +190,30 @@ public sealed class DocumentedExampleTests
 
 		Assert.AreEqual(-1, loaded.CurrentPosition);
 		Assert.IsTrue(loaded.HasUnsavedChanges);
+	}
+
+	[TestMethod]
+	public async Task TheDocumentedBinarySerializer_KeepsAnOlderSaveDirtyAfterBranchingAwayTheLatest()
+	{
+		UndoRedoService service = UndoRedoService.Create();
+		service.SetSerializer(new BinaryUndoRedoSerializer());
+		service.Execute(new DelegateCommand("a", () => { }, () => { }));
+		service.MarkAsSaved("s0");
+		service.Execute(new DelegateCommand("b", () => { }, () => { }));
+		service.MarkAsSaved("s1");
+		await service.UndoAsync().ConfigureAwait(false);
+		service.Execute(new DelegateCommand("c", () => { }, () => { }));
+		await service.UndoAsync().ConfigureAwait(false);
+		Assert.AreEqual(0, service.CurrentPosition);
+		Assert.IsTrue(service.HasUnsavedChanges, "Disk holds a,b; the s0 boundary at a is no longer what is saved");
+
+		byte[] data = await service.SaveStateAsync().ConfigureAwait(false);
+		UndoRedoService loaded = UndoRedoService.Create();
+		loaded.SetSerializer(new BinaryUndoRedoSerializer());
+		Assert.IsTrue(await loaded.LoadStateAsync(data).ConfigureAwait(false));
+
+		Assert.AreEqual(0, loaded.CurrentPosition);
+		Assert.HasCount(1, loaded.SaveBoundaries);
+		Assert.IsTrue(loaded.HasUnsavedChanges, "Reloading must not skip the \"save changes?\" prompt");
 	}
 }
