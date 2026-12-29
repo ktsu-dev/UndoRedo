@@ -15,11 +15,13 @@ public sealed class MergeFailureTests
 {
 	private static UndoRedoOptions AutoMerge => UndoRedoOptions.Create(autoMerge: true);
 
-	/// <summary>Merges only while the target still holds the value it set, and counts the times it is asked</summary>
-	private sealed class SetValue(StrongBox<int> target, int oldValue, int newValue) : BaseCommand(ChangeType.Modify, ["v"])
+	/// <summary>
+	/// Merges only while the target still holds the value it set, and counts the times it is asked in
+	/// <paramref name="canMergeCalls"/>. The count belongs to the test that passes it: tests run in
+	/// parallel, so a static one also counted the commands of every other test using this class.
+	/// </summary>
+	private sealed class SetValue(StrongBox<int> target, int oldValue, int newValue, StrongBox<int>? canMergeCalls = null) : BaseCommand(ChangeType.Modify, ["v"])
 	{
-		public static int CanMergeCalls { get; set; }
-
 		public int Old { get; } = oldValue;
 
 		public int New { get; } = newValue;
@@ -32,11 +34,15 @@ public sealed class MergeFailureTests
 
 		public override bool CanMergeWith(ICommand other)
 		{
-			CanMergeCalls++;
+			if (canMergeCalls is not null)
+			{
+				canMergeCalls.Value++;
+			}
+
 			return other is SetValue && target.Value == New;
 		}
 
-		public override ICommand MergeWith(ICommand other) => new SetValue(target, Old, ((SetValue)other).New);
+		public override ICommand MergeWith(ICommand other) => new SetValue(target, Old, ((SetValue)other).New, canMergeCalls);
 	}
 
 	/// <summary>Merges in place, and whose Execute throws for a value over 10</summary>
@@ -187,16 +193,17 @@ public sealed class MergeFailureTests
 	public void ACanMergeWithThatReadsTheDocument_StillMerges()
 	{
 		StrongBox<int> box = new(0);
+		StrongBox<int> canMergeCalls = new(0);
 		UndoRedoService service = Service(AutoMerge);
-		service.Execute(new SetValue(box, 0, 1));
-		SetValue.CanMergeCalls = 0;
+		service.Execute(new SetValue(box, 0, 1, canMergeCalls));
+		canMergeCalls.Value = 0;
 
-		service.Execute(new SetValue(box, 1, 2));
+		service.Execute(new SetValue(box, 1, 2, canMergeCalls));
 
 		Assert.AreEqual(2, box.Value);
 		Assert.AreEqual(1, service.CommandCount);
 		Assert.AreEqual("0->2", service.Commands[0].Description);
-		Assert.AreEqual(1, SetValue.CanMergeCalls, "CanMergeWith should be asked once per Execute");
+		Assert.AreEqual(1, canMergeCalls.Value, "CanMergeWith should be asked once per Execute");
 		service.Undo();
 		Assert.AreEqual(0, box.Value);
 	}
