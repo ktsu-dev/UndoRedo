@@ -1,0 +1,28 @@
+name: diag
+on:
+  push:
+    branches: [claude/diag-macos]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
+      - name: before and after
+        run: |
+          set +e
+          for ref in origin/main origin/claude/macos-tests; do
+            git checkout -q -f $ref; dotnet build UndoRedo.Test -c Release -v q | tail -3
+            dll=$(find UndoRedo.Test/bin/Release -name 'ktsu.UndoRedo.Test.dll' | head -1); f=0
+            for i in $(seq 1 60); do dotnet exec $dll > out.txt 2>&1 || { f=$((f+1)); grep -m2 -E 'failed ' out.txt; }; done
+            echo "RESULT $ref failed $f of 60 ($dll)"; tail -5 out.txt
+          done
