@@ -22,7 +22,7 @@ jobs:
           set +e
           for ref in origin/main origin/claude/macos-tests; do
             git checkout -q -f $ref; dotnet build UndoRedo.Test -c Release -v q | tail -3
-            dll=$(find UndoRedo.Test/bin/Release -name 'ktsu.UndoRedo.Test.dll' | head -1); f=0
+            dll=$(find UndoRedo.Test/bin/Release -name 'ktsu.UndoRedo.Test.dll' -not -path '*/ref/*' | head -1); f=0
             for i in $(seq 1 60); do dotnet exec $dll > out.txt 2>&1 || { f=$((f+1)); grep -m2 -E 'failed ' out.txt; }; done
             echo "RESULT $ref failed $f of 60 ($dll)"; tail -5 out.txt
           done
